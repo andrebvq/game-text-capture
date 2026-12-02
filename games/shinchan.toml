@@ -1,0 +1,23 @@
+# Game profile: Shin chan: Shiro and the Coal Town (Steam / Proton)
+# Only the window title is game-specific; everything else is a generic default.
+name = "shinchan"
+title = "Crayon Shin-chan: Shiro and the Coal Town"
+language = "Japanese"
+window_title = "Shin chan Shiro and the Coal Town"
+
+[capture]
+fps = 10
+# Region of the window to watch and save, as fractions [left, top, right, bottom].
+region = [0.0, 0.03, 1.0, 1.0]   # skip the Wine title bar strip
+sound = "/usr/share/sounds/freedesktop/stereo/camera-shutter.oga"
+image_format = "jpg"
+jpeg_quality = 92
+blank_brightness = 8     # skip black loading screens
+
+[capture.trigger]
+stable_seconds = 0.35    # nothing new on screen for this long -> capture
+motion_threshold = 6.0   # whole-frame change that always counts as motion (scene cuts, fades)
+cell_threshold = 5.0     # per-tile change that counts (catches characters typing out)
+grid = [16, 9]           # tiles (cols, rows)
+history_seconds = 3.0    # a tile only counts as changing if unlike every frame in this window
+min_novel_ticks = 2      # change must persist 2 consecutive ticks (ignores lone flickers)

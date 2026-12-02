@@ -1,94 +1,164 @@
-# Shin Chan: Shiro and the Coal Town - Japanese Text Dump
+# game-text-capture
 
-## Overview
-This project is a set of utils to **extract**, **process** and **analyze** the Japanese text from the game "**Shin Chan: Shiro and the Coal Town**". 
-<br /><br />The output is provided as a CSV file containing game dialogues with speaker identification, translations, and supplementary information for Japanese language learners. See the **release section on the right**.
-<br /><br />Note that **this may not be a complete text dump of the game**. The extraction process relies on capturing text while playing the game, which means coverage is not systematic and the total percentage of extracted text cannot be determined. While most steps (screenshot capture, deduplication, and organization) have been automated, some data may have been lost during processing.
-<br /><br />Despite these limitations, the dataset should serve as a valuable reference for learners, containing over 2,000 text extractions and approximately 4,500 speaker-tagged sentences.
+Turn the text of a video game you are playing into a clean, study-ready list of lines:
+speaker, original text, reading and English translation.
 
-Notes: 
-- Encoding: UTF-8
-- The speaker labeled as "Dialogue" refers to any generic dialogue boxes not associated with a character, e.g. interactions with backgroud objects or pop-up text
+You just play. The tool watches the game window and saves a screenshot each time something new
+appears on screen and then settles, such as a line of dialogue finishing typing out. Afterwards
+Claude reads the screenshots, keeps the story text, throws away gameplay and menus, and merges
+the duplicates into one list.
 
-All rights to the [developers](https://game.neoscorp.jp/shinchan_coaltown/index_en.html).
-<br /><br />![Screenshot 2025-01-18 222516](https://github.com/user-attachments/assets/53180745-574d-4ce1-a2e5-ed75a089483d)
+Nothing in the pipeline is tuned to a particular game: adding a game means writing a
+three-line profile.
 
-## Project Structure
 ```
-shin_chan_coal_town/
-├── image_to_text_utils/ 
-│   ├── screenshots_to_text/            # Screenshots to be sent to Claude
-│   ├── image_to_text.py                # Code to perform API calls to Claude for OCR and translations from images
-│   └── text_utils.py                   # Utils to merge Json files and deduplicate text entries
-├── jpn_text_utils/
-│   ├── ipynb_checkpoints/
-│   ├── __pycache__/
-│   ├── japanese_text_analysis.py       # Functions to perform basic analytics on Japanese text
-│   ├── kanji_jltp_tagged               # Kanji tagged to JLPT level
-│   ├── README_JLPT.INFO                # Source of JLPT info used in the project
-│   ├── shin_chan_coal_town_jp.text     # Japanese text dump used in the scripts
-│   ├── text_analysis.ipynb             # A display of the charts created through <japanese_text_analysis.py>
-│   └── vocab_jltp_tagged               # Vocabulary tagged to JLPT level
-└── screen_capture_utils/
-    ├── characters_catalogue/           # Visual archive of the characters in the game
-    ├── screenshots/                    # Location where screenshots are saved while playing the game
-    ├── templates/                      # Used for detection of dialogue boxes
-    ├── screen_capture_debugger.py      # App + debugger used to set parameters
-    ├── screen_capture_GPU_enabled.py   # App to take screenshots of the dialogues with GPU support
-    └── screenshots_organizer.py        # App to dedupe screenshots and organize them in folder for easier processing
+play the game ──► gametext capture ──► frames/*.jpg ──► gametext extract ──► gametext lines ──► lines.csv
+                  (local, free)                         (Claude, ~$0.006 per frame)
 ```
 
-## Components
+## Requirements
 
-### 1. Screen Capture Utils
-- Located in `screen_capture_utils/`
-- **Purpose**: Captures dialogue boxes during gameplay
-- **Key Features**:
-  - Real-time dialogue box detection
-  - GPU-enabled capture capabilities
-  - Screenshot organization and management
-  - Character-specific template matching
-  - Debug mode to fine tune screencapture (params setting)
+- Linux with an **X11** session (Wayland is not supported for window capture)
+- Python 3.10+
+- An Anthropic API key, for the extract step only
+- Optional: `ffmpeg`, only for `--record` (tuning), and `paplay` for the capture sound
 
-![Screenshot 2025-01-18 222729](https://github.com/user-attachments/assets/7788d39c-6352-4f9f-b47f-3b74bb747a6a)
+## Install
 
+```bash
+git clone https://github.com/andrebvq/game-text-capture
+cd game-text-capture
+python3 -m venv .venv
+.venv/bin/pip install -e '.[dev]'
+```
 
-### 2. Image to Text Utils
-- Located in `image_to_text_utils/`
-- **Purpose**: Converts captured screenshots to text
-- **Key Features**:
-  - Image preprocessing for OCR
-  - Batch processing, text extraction via Claude API
-  - Screenshot deduplication
+## Usage
 
-### 3. Japanese Text Utils
-- Located in `jpn_text_utils/`
-- **Purpose**: Analyzes extracted Japanese text
-- **Key Features**:
-  - JLPT level classification
-  - Vocabulary and kanji tagging
-  - Language complexity analysis
-  - Basic charting and insights in this [Jupyter Notebook](https://github.com/andrebvq/shin_chan_coal_town/blob/main/jpn_text_utils/text_analysis.ipynb)
+### 1. Capture while you play
 
-## Workflow
-1. **Capture Phase**
-   - Game runs with screen capture utils active
-   - Dialogue boxes are detected and captured
-   - Screenshots are organized and deduplicated
+```bash
+.venv/bin/gametext capture --game shinchan
+```
 
-2. **Text Extraction Phase**
-   - Screenshots are processed in batches
-   - Claude API performs OCR and translation
-   - Results are collected and structured
+Leave it running and play normally. You hear a shutter sound each time a frame is saved.
+Stop with Ctrl+C. Frames go to `sessions/<game>/<date_time>/frames/`.
 
-3. **Analysis Phase**
-   - Text is tagged with JLPT levels
-   - Language complexity metrics are calculated
-   - Results are compiled into final CSV format
+How it decides when to capture:
 
-## Output
-The main output is a CSV file containing:
-- Original Japanese text
-- Speaker identification
-- English translations
-- Additional translation notes
+- A part of the screen counts as **changing** only if it looks unlike anything shown there in
+  the last few seconds. Looping animations (idle breathing, blinking, a bobbing "next" arrow)
+  repeat themselves, so they are ignored.
+- Areas that never stop changing (water, rain, particles) are treated as background noise and
+  only count when something clearly new appears over them, such as a speech bubble.
+- A frame is saved once the screen has been still for about a third of a second, unless it
+  looks the same as the previous capture.
+
+Capture deliberately errs on the side of saving too much. Half-typed lines, repeats and junk
+are cleaned up in the next steps.
+
+### 2. Extract the text with Claude
+
+```bash
+export ANTHROPIC_API_KEY=...               # or pass --key-file path/to/key
+.venv/bin/gametext extract sessions/shinchan/20261201_225645 --batch     # submit, half price
+.venv/bin/gametext extract sessions/shinchan/20261201_225645 --collect --wait
+.venv/bin/gametext extract sessions/shinchan/20261201_225645             # progress and cost
+```
+
+- `--batch` uses the Message Batches API: half price, and results usually arrive within an hour.
+- `--direct N` sends N frames immediately at normal price, which is handy for a quick try.
+
+For every frame, Claude returns:
+
+- the kind of screen: dialogue, backlog, narration, tutorial, menu, title card, other text or no text
+- each line's speaker, text, reading (hiragana) and English translation
+- whether the line was fully displayed or still typing out
+
+Results are stored in `extract.sqlite` inside the session folder. Runs can be resumed: frames
+already done are never sent or paid for twice, and failed frames are retried on the next run.
+
+### 3. Get the clean list of lines
+
+```bash
+.venv/bin/gametext lines sessions/shinchan/20261201_225645          # -> <session>/lines.csv
+```
+
+- Lines are merged across frames: a half-typed line is replaced by its finished version, and
+  repeats are collapsed.
+- Menus and screens without text are left out.
+- Lines that were only ever seen half-typed are dropped. `--keep-incomplete` keeps them, and
+  `--all-screens` keeps menu text too.
+
+## Adding a game
+
+Create `games/<name>.toml`:
+
+```toml
+name = "my_game"
+title = "My Game"                 # given to Claude as context
+language = "Japanese"
+window_title = "MY GAME"          # part of the window title is enough
+
+[capture]
+region = [0.0, 0.04, 1.0, 1.0]    # part of the window to watch: [left, top, right, bottom]; here it skips the title bar
+```
+
+Every other setting has a generic default; see `games/shinchan.toml` for the full list.
+Then run `gametext capture --game my_game`.
+
+## Games
+
+| Game | Profile | Notes |
+|---|---|---|
+| Crayon Shin-chan: Shiro and the Coal Town | `games/shinchan.toml` | Includes a dataset from the original version of this project, see below |
+| Triangle Strategy | `games/triangle_strategy.toml` | Tested on the prologue and first battle |
+
+### Shin-chan: Shiro and the Coal Town – text dump (2025)
+
+This project started as a Shin-chan-specific tool for Windows. Its output is kept in
+[`data/shinchan/shin_chan_coal_town_jp_text.csv`](data/shinchan/shin_chan_coal_town_jp_text.csv)
+and in the [V1 release](https://github.com/andrebvq/game-text-capture/releases/tag/V1).
+
+- Over 2,000 text extractions and about 4,500 speaker-tagged sentences, with romaji,
+  translation and translation notes. UTF-8.
+- It is not a complete dump of the game: text was captured while playing, so coverage is
+  incomplete and can't be measured.
+- The speaker "Dialogue" marks generic text boxes not tied to a character, such as
+  interactions with objects or pop-up text.
+- The original Windows tool, including the JLPT text analysis, is preserved at the
+  [`legacy-v1`](https://github.com/andrebvq/game-text-capture/tree/legacy-v1) tag.
+
+All rights to the game's text belong to its [developers](https://game.neoscorp.jp/shinchan_coaltown/index_en.html).
+
+## Tuning capture (optional)
+
+`gametext capture --trace --record` also saves:
+
+- a per-frame log of change values
+- a lossless low-resolution recording of the session
+
+`gametext.replay` re-runs the capture logic on that recording with different settings and
+reproduces the live behaviour exactly, so changes can be tested without playing again.
+
+## Development
+
+```bash
+.venv/bin/python -m pytest
+```
+
+Project layout:
+
+```
+gametext/
+  window.py    find and grab the game window (X11)
+  trigger.py   decide when to capture (pure logic, unit-tested)
+  capture.py   capture loop
+  record.py    optional lossless recording for tuning; replay.py re-runs it offline
+  extract.py   Claude request, structured output, batch submit/collect
+  store.py     per-session SQLite store (resumable, never overwrites)
+  dedup.py     merge per-frame lines into a clean list
+  cli.py       gametext capture | extract | lines
+games/         one profile per game
+data/          datasets produced with earlier versions
+tests/
+```

@@ -1,0 +1,21 @@
+[project]
+name = "game-text-capture"
+version = "0.1.0"
+description = "Capture game text while you play and turn it into a clean list of lines with Claude (Linux/X11)."
+requires-python = ">=3.10"
+dependencies = [
+    "python-xlib>=0.33",
+    "numpy>=1.24",
+    "pillow>=10.0",
+    "anthropic>=2.0",
+    "tomli>=2.0; python_version < '3.11'",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+gametext = "gametext.cli:main"
+
+[tool.setuptools]
+packages = ["gametext"]

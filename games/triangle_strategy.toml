@@ -1,0 +1,14 @@
+# Game profile: TRIANGLE STRATEGY (Steam / Proton)
+# Only the window title and the title-bar crop are game-specific; trigger settings are the generic defaults.
+name = "triangle_strategy"
+title = "Triangle Strategy"
+language = "Japanese"
+window_title = "TRIANGLE STRATEGY"
+
+[capture]
+fps = 10
+region = [0.0, 0.04, 1.0, 1.0]   # skip the Wine title bar strip
+sound = "/usr/share/sounds/freedesktop/stereo/camera-shutter.oga"
+image_format = "jpg"
+jpeg_quality = 92
+blank_brightness = 8
