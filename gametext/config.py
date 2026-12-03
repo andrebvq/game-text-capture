@@ -65,6 +65,15 @@ def load_profile(path: str | Path) -> GameProfile:
     )
 
 
+def profile_from_dict(d: dict) -> GameProfile:
+    """Inverse of dataclasses.asdict(GameProfile) (as stored in session.json)."""
+    cap = dict(d.get("capture", {}))
+    trig = TriggerParams(**_pick(TriggerParams, cap.pop("trigger", {})))
+    return GameProfile(name=d["name"], window_title=d["window_title"], title=d.get("title", ""),
+                       language=d.get("language", "Japanese"),
+                       capture=CaptureConfig(**_pick(CaptureConfig, cap), trigger=trig))
+
+
 def find_profile(name_or_path: str, games_dir: Path | None = None) -> Path:
     """Accept either a path to a .toml file or a profile name under games/."""
     candidate = Path(name_or_path)

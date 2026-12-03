@@ -1,14 +1,22 @@
-"""Replay a recorded session through the trigger, for offline tuning."""
+"""Replay a recorded session through the trigger, for offline tuning.
+
+A recording (`capture --record`) stores every tick at the trigger's own resolution, so a replay
+feeds the trigger exactly the input the live run had. Whether it also makes the same decisions
+depends on the settings and code: by default a replay uses the settings stored in the session's
+session.json and warns when the code has changed since the session was captured.
+"""
 from __future__ import annotations
 
 import csv
 import subprocess
+import sys
 from pathlib import Path
 from typing import Iterator
 
 import numpy as np
 
-from .record import read_segment
+from .record import STEP, read_segment
+from .session import code_version, read_session_info, session_profile
 from .trigger import StabilityTrigger, TriggerParams
 
 
@@ -35,12 +43,76 @@ def iter_recording(session_dir: Path) -> Iterator[tuple[float, np.ndarray]]:
             yield t, frame
 
 
-def replay(session_dir: Path, params: TriggerParams) -> list[dict]:
-    """Run the trigger over a recording; frames are already subsampled, so the thumbnail is step=1."""
-    trig = StabilityTrigger(params)
-    out = []
+def recorded_params(session_dir: Path, warn=None) -> TriggerParams:
+    """The trigger settings the session was captured with (defaults for sessions without session.json)."""
+    warn = warn or (lambda m: print(f"Warning: {m}", file=sys.stderr))
+    info = read_session_info(session_dir)
+    if not info:
+        warn(f"{session_dir} has no session.json: replaying with the current default settings, "
+             "which may not be what captured it")
+        return TriggerParams()
+    now = code_version()
+    then = info.get("code", {})
+    if then.get("commit") and now.get("commit") and then["commit"] != now["commit"]:
+        warn(f"session captured with commit {then['commit'][:8]}, replaying with {now['commit'][:8]}: "
+             "decisions may differ from the live run")
+    return session_profile(session_dir).capture.trigger
+
+
+def replay_many(session_dir: Path, configs: dict[str, TriggerParams], blank_brightness: float | None = None,
+                ticks: bool = False) -> dict[str, dict]:
+    """Run several triggers over one decoding pass of a recording.
+
+    Returns name -> {"fires": [t, ...] (every capture, including pre-change ones, at the time of the
+    frame captured), "pre_change": [t, ...], "blank": [t, ...], "n_ticks", "duration"}.
+    With `blank_brightness`, frames below it are treated like the live loop does (not kept, so not the
+    trigger's reference); without it every fire counts as kept, as in HEAD's replay.
+    """
+    trigs = {k: StabilityTrigger(p) for k, p in configs.items()}
+    out = {k: {"fires": [], "pre_change": [], "blank": [], "ticks": []} for k in configs}
+    n, t_last, prev = 0, 0.0, None
     for t, frame in iter_recording(session_dir):
-        r = trig.update(frame.astype(np.float32).mean(axis=2), t)
-        out.append({"t": t, "fire": r.fire, "moving": r.moving, "diff": r.diff,
-                    "novel": r.novel_cells, "looping": r.looping_cells})
+        thumb = frame.astype(np.float32).mean(axis=2)      # already subsampled: thumbnail with step 1
+        dark = blank_brightness is not None and brightness_of_recorded(frame) < blank_brightness
+        for k, trig in trigs.items():
+            r = trig.update(thumb, t)
+            o = out[k]
+            if r.fire_prev is not None and prev is not None:
+                prev_t, prev_dark = prev
+                if prev_dark:
+                    trig.discard_capture()
+                    o["blank"].append(prev_t)
+                else:
+                    o["fires"].append(prev_t)
+                    o["pre_change"].append(prev_t)
+            if r.fire:
+                if dark:
+                    trig.discard_capture()
+                    o["blank"].append(t)
+                else:
+                    o["fires"].append(t)
+            if ticks:
+                o["ticks"].append((t, r.diff, r.novel_cells, r.looping_cells, r.moving, r.fire))
+        prev = (t, dark)
+        n += 1
+        t_last = t
+    for o in out.values():
+        o["fires"].sort()
+        o["n_ticks"] = n
+        o["duration"] = t_last
     return out
+
+
+def brightness_of_recorded(frame: np.ndarray) -> float:
+    """The live blank check samples every 8th pixel of the full frame; a recording keeps every
+    STEP-th pixel, so the same samples are every (8 // STEP)-th recorded pixel."""
+    k = max(1, 8 // STEP)
+    return float(frame[::k, ::k].mean())
+
+
+def replay(session_dir: Path, params: TriggerParams | None = None) -> list[dict]:
+    """Per-tick results of one trigger over a recording (settings default to the session's own)."""
+    params = params or recorded_params(session_dir)
+    res = replay_many(session_dir, {"x": params}, ticks=True)["x"]
+    return [{"t": t, "diff": d, "novel": nv, "looping": lp, "moving": mv, "fire": f}
+            for t, d, nv, lp, mv, f in res["ticks"]]

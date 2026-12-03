@@ -27,6 +27,7 @@ class GameWindow:
             for name in ("_NET_CLIENT_LIST", "_NET_WM_NAME", "UTF8_STRING")
         }
         self.window = None
+        self.matched_title = None   # the full title of the window actually picked
         self.find()
 
     def _window_name(self, win) -> str:
@@ -45,16 +46,17 @@ class GameWindow:
         exact, partial = [], []
         for wid in prop.value if prop else []:
             win = self._display.create_resource_object("window", wid)
-            name = self._window_name(win).casefold()
+            title = self._window_name(win)
+            name = title.casefold()
             if name == wanted:
-                exact.append(win)
+                exact.append((win, title))
             elif wanted in name:
-                partial.append(win)
+                partial.append((win, title))
         matches = exact or partial
         if not matches:
             self.window = None
             raise WindowNotFound(f"No window titled '{self.title}'")
-        self.window = matches[0]
+        self.window, self.matched_title = matches[0]
 
     def grab(self) -> np.ndarray:
         """Return the window contents as an HxWx3 RGB uint8 array."""
@@ -67,7 +69,7 @@ class GameWindow:
             self.window = None
             raise WindowNotFound(f"Window lost: {exc}") from exc
         bgrx = np.frombuffer(raw.data, dtype=np.uint8).reshape(geom.height, geom.width, 4)
-        return bgrx[:, :, 2::-1]  # BGRX -> RGB (view; copy before keeping)
+        return bgrx[:, :, 2::-1]  # BGRX -> RGB (a view on this grab's own new buffer; safe to keep)
 
 
 def crop_region(frame: np.ndarray, region: tuple[float, float, float, float]) -> np.ndarray:
