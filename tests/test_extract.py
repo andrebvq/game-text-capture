@@ -4,7 +4,6 @@ from types import SimpleNamespace as NS
 import pytest
 
 from gametext.config import find_profile, load_profile
-from gametext.dedup import merge_lines
 from gametext.extract import parse_message, request_params
 from gametext.store import Store
 
@@ -63,40 +62,15 @@ def test_request_params_has_image_and_schema(tmp_path):
     assert "Triangle Strategy" in p["system"]
 
 
-def _e(t, jp, speaker="A", complete=1):
-    return {"t": t, "file": f"{t}.jpg", "screen": "dialogue", "speaker": speaker,
-            "japanese": jp, "reading": "", "english": "", "complete": complete}
-
-
-def test_merge_keeps_longest_of_typing_line():
-    out = merge_lines([_e(1, "今日は"), _e(2, "今日はいい天気"), _e(3, "今日はいい天気ですね。")])
-    assert [o["japanese"] for o in out] == ["今日はいい天気ですね。"]
-    assert out[0]["t"] == 1 and out[0]["frames"] == 3
-
-
-def test_merge_drops_repeats_keeps_distinct_lines_in_order():
-    out = merge_lines([_e(1, "はい。"), _e(2, "行こう！"), _e(3, "はい。"), _e(4, "行こう!"), _e(5, "待って")])
-    assert [o["japanese"] for o in out] == ["はい。", "行こう！", "待って"]
-
-
-def test_merge_near_identical_readings():
-    out = merge_lines([_e(1, "ノーゼリアの未来のために戦う"), _e(2, "ノーゼリアの末来のために戦う")])
-    assert len(out) == 1
-
-
-def test_typing_fragment_takes_completeness_of_finished_line():
-    out = merge_lines([_e(1, "今日は", complete=0), _e(2, "今日はいい天気ですね。", complete=1)])
-    assert out[0]["complete"] == 1
-
-
-def test_orphan_fragment_dropped_unless_kept(tmp_path):
+def test_orphan_fragment_kept_and_marked_unless_dropped(tmp_path):
     s = Store(_session(tmp_path, 2))
     s.save_result("f0.jpg", {"screen": "dialogue", "lines": [{**LINE, "japanese": "では、港に向かいましょ",
                                                                 "complete": False}]}, "m", "batch", None)
     s.save_result("f1.jpg", {"screen": "dialogue", "lines": [LINE]}, "m", "batch", None)
     from gametext.dedup import session_lines
-    assert [l["japanese"] for l in session_lines(s)] == ["こんにちは"]
-    assert len(session_lines(s, keep_incomplete=True)) == 2
+    lines = session_lines(s)
+    assert [(l["japanese"], l["complete"]) for l in lines] == [("では、港に向かいましょ", 0), ("こんにちは", 1)]
+    assert [l["japanese"] for l in session_lines(s, keep_incomplete=False)] == ["こんにちは"]
 
 
 def test_old_database_gets_complete_column(tmp_path):

@@ -9,7 +9,7 @@ Claude reads the screenshots, keeps the story text, throws away gameplay and men
 the duplicates into one list.
 
 Nothing in the pipeline is tuned to a particular game: adding a game means writing a
-three-line profile.
+short profile file.
 
 ```
 play the game ──► gametext capture ──► frames/*.jpg ──► gametext extract ──► gametext lines ──► lines.csv
@@ -36,12 +36,52 @@ python3 -m venv .venv
 
 ### 1. Capture while you play
 
+**On demand (recommended):** press a key when a line or the game's backlog is on screen.
+
+```bash
+gametext capture --game triangle_strategy --hotkey        # F9; or --hotkey Pause, --hotkey Insert ...
+```
+
+The key is taken over while capture runs, so the game won't see it; pick one the game doesn't use.
+Each press saves the game window and plays the capture sound. A press that would save the same
+picture as the last one, or a black screen, is skipped. Pressing it on the backlog screen is the cheapest
+way to get a whole scene: every line there is finished and has its speaker.
+
+**Automatic:** without `--hotkey`, capture saves a frame whenever the screen settles. It needs no
+input, but in games with a busy interface (battle menus, maps) it saves many frames without dialogue
+and some half-typed lines.
+
 ```bash
 .venv/bin/gametext capture --game shinchan
 ```
 
-Leave it running and play normally. You hear a shutter sound each time a frame is saved.
-Stop with Ctrl+C. Frames go to `sessions/<game>/<date_time>/frames/`.
+**Dialogue-box mode (experimental, best results so far):** add `--box` to save only when a text box
+is on screen and its contents have stopped changing.
+
+```bash
+.venv/bin/gametext capture --game triangle_strategy --box
+```
+
+It looks for a flat block of similar colour covering at least 2% of the screen with text inside.
+It doesn't rely on where the box is or what it looks like, so it should work in other games too.
+A frame is saved once the box's text has been still for a second. A box that was already saved is
+saved again only after new text is typed into it, so buttons that only light up don't trigger saves.
+In a 57-minute Triangle Strategy test, including a battle, it saved about 5 frames a minute.
+About 85% were dialogue, choices or tutorials, and none showed gameplay without text.
+Menus such as shops still get saved, because they are text boxes too.
+
+Leave it running and play normally. You hear a shutter sound each time a frame is saved
+(if `paplay` from pulseaudio-utils is installed). Stop with Ctrl+C. Frames go to
+`sessions/<game>/<date_time>/frames/`.
+
+- At start it prints the full title of the window it matched; check it's the game.
+- Once a minute a status line shows the frame rate, grab time, captures, blank frames and
+  window size, with a warning if frames are black, frozen or too slow.
+- Problems (a failed grab, a full disk, the recorder or sound player dying) are logged to
+  `capture.log` in the session folder and capture carries on. It stops only after 20 failures
+  in a row.
+- `session.json` records the profile, every capture setting and the code version, so the
+  session can later be extracted and replayed with exactly the settings that captured it.
 
 How it decides when to capture:
 
@@ -66,7 +106,12 @@ export ANTHROPIC_API_KEY=...               # or pass --key-file path/to/key
 ```
 
 - `--batch` uses the Message Batches API: half price, and results usually arrive within an hour.
+  Long sessions are split into several batches (each under 200 MB; the API's limit is 256 MB).
 - `--direct N` sends N frames immediately at normal price, which is handy for a quick try.
+  Stopping it with Ctrl+C is safe: the frame being sent goes back in the queue.
+- A rejected API key stops the run without counting against any frame. Network, overload and
+  rate-limit errors don't count either; a frame gives up only after 3 failures of its own
+  (bad output, invalid request). The summary says how many gave up; `--errors` lists them.
 
 For every frame, Claude returns:
 
@@ -76,6 +121,7 @@ For every frame, Claude returns:
 
 Results are stored in `extract.sqlite` inside the session folder. Runs can be resumed: frames
 already done are never sent or paid for twice, and failed frames are retried on the next run.
+The game profile is read from the session's `session.json` (older sessions: from the folder name).
 
 ### 3. Get the clean list of lines
 
@@ -84,10 +130,16 @@ already done are never sent or paid for twice, and failed frames are retried on 
 ```
 
 - Lines are merged across frames: a half-typed line is replaced by its finished version, and
-  repeats are collapsed.
-- Menus and screens without text are left out.
-- Lines that were only ever seen half-typed are dropped. `--keep-incomplete` keeps them, and
-  `--all-screens` keeps menu text too.
+  repeats (also in backlogs, any time later) are collapsed. Two lines on the same screen are
+  never merged, and the same words from two different speakers stay two lines.
+- When frames disagree on a line's text, the version most frames agree on wins.
+- Menus and screens without text are left out; `--all-screens` keeps them.
+- Lines only ever seen half-typed are kept with `complete` = 0; `--drop-incomplete` leaves
+  them out.
+- Columns: `t` and `file` (the frame the text was taken from), `first_seen`, `screen`,
+  `speaker`, `japanese`, `reading`, `english`, `complete`, `frames` (how many frames showed
+  it) and `variants` (how many different readings of it there were).
+- `lines` only reads the session; it never changes `extract.sqlite`.
 
 ## Adding a game
 
@@ -134,11 +186,29 @@ All rights to the game's text belong to its [developers](https://game.neoscorp.j
 
 `gametext capture --trace --record` also saves:
 
-- a per-frame log of change values
-- a lossless low-resolution recording of the session
+- a per-frame log of change values (`trace.csv`)
+- a lossless low-resolution recording of the session (`record/`)
 
-`gametext.replay` re-runs the capture logic on that recording with different settings and
-reproduces the live behaviour exactly, so changes can be tested without playing again.
+`gametext replay SESSION [--set setting=value ...]` re-runs the capture logic on that recording.
+It feeds the trigger exactly what the live run saw and, by default, uses the settings stored in
+`session.json`, so changes can be tested without playing again.
+
+`eval/` scores replays against ground truth for each recorded line: was the line captured once
+it had finished typing, how many captures came mid-typing, and how long after. Every score is
+shown next to a timer that captures the same number of frames: a change is only worth having if
+it beats that timer. See `eval/README.md`.
+
+Three fixes are available as profile settings and off by default until they are tested live:
+
+```toml
+[capture.trigger]
+pre_change = true          # also save the frame just before a big change (text up too briefly to settle)
+noise_reset_ticks = 3      # after a fade or scene change, forget what was "background noise"
+fire_on_pending = false    # don't capture on the first frame of a change
+```
+
+On the Triangle Strategy recording they capture 123 of 201 lines complete instead of 100
+(a timer with the same number of captures gets 87–89), for about 17% more frames.
 
 ## Development
 
@@ -157,7 +227,9 @@ gametext/
   extract.py   Claude request, structured output, batch submit/collect
   store.py     per-session SQLite store (resumable, never overwrites)
   dedup.py     merge per-frame lines into a clean list
-  cli.py       gametext capture | extract | lines
+  session.py   session.json: profile, settings and code version of a session
+  cli.py       gametext capture | extract | lines | replay
+eval/          trigger and dedup evaluation against labelled ground truth (development only)
 games/         one profile per game
 data/          datasets produced with earlier versions
 tests/

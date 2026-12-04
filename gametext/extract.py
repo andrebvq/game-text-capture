@@ -100,6 +100,9 @@ def request_params(profile: GameProfile, image: Path) -> dict:
     }
 
 
+LINE_FIELDS = ("speaker", "japanese", "reading", "english")
+
+
 def parse_message(message) -> dict:
     """Validated output dict from a response, or raise ValueError with the reason."""
     if message.stop_reason == "refusal":
@@ -112,41 +115,115 @@ def parse_message(message) -> dict:
     data = json.loads(text)
     if data.get("screen") not in SCREENS or not isinstance(data.get("lines"), list):
         raise ValueError("output does not match schema")
+    for ln in data["lines"]:
+        if (not isinstance(ln, dict) or not all(isinstance(ln.get(k), str) for k in LINE_FIELDS)
+                or not isinstance(ln.get("complete", True), bool)):
+            raise ValueError(f"output line does not match schema: {str(ln)[:120]}")
     return data
+
+
+# --- errors ----------------------------------------------------------------------------------
+class AccountError(RuntimeError):
+    """The API rejected the account or key: every further request would fail the same way."""
+
+
+# Not the frame's fault: recorded, but they don't use up the frame's retries.
+TRANSIENT = (anthropic.APIConnectionError, anthropic.RateLimitError, anthropic.InternalServerError)
+ACCOUNT = (anthropic.AuthenticationError, anthropic.PermissionDeniedError)
+
+
+def _frame_path(store: Store, file: str) -> Path | None:
+    path = store.session_dir / "frames" / file
+    if path.exists():
+        return path
+    store.mark_missing(file)
+    return None
 
 
 # --- direct (trial) ---------------------------------------------------------------------------
 def run_direct(client: anthropic.Anthropic, profile: GameProfile, store: Store, files: list[str],
                log=print) -> None:
+    """Send frames one by one. Stops (raising AccountError) on an authentication/permission error;
+    if interrupted, the frame being sent goes back in the queue."""
     for file in files:
+        path = _frame_path(store, file)
+        if path is None:
+            log(f"  {file}: MISSING frame file, skipped")
+            continue
         store.mark_submitted([file], None)
         try:
-            msg = client.messages.create(**request_params(profile, store.session_dir / "frames" / file))
+            msg = client.messages.create(**request_params(profile, path))
             data = parse_message(msg)
-        except (anthropic.BadRequestError, ValueError, json.JSONDecodeError) as exc:
+        except ACCOUNT as exc:
+            store.save_failure(file, f"{type(exc).__name__}: {exc}", count_attempt=False)
+            raise AccountError(f"{type(exc).__name__}: {exc}") from exc
+        except TRANSIENT as exc:   # after the SDK's own retries
+            store.save_failure(file, f"{type(exc).__name__}: {exc}", count_attempt=False)
+            log(f"  {file}: API error, will retry next run ({type(exc).__name__})")
+            continue
+        except (anthropic.APIStatusError, ValueError, json.JSONDecodeError) as exc:
             store.save_failure(file, f"{type(exc).__name__}: {exc}")
             log(f"  {file}: FAILED {exc}")
             continue
-        except anthropic.APIError as exc:  # rate limit / server / connection, after SDK retries
-            store.save_failure(file, f"{type(exc).__name__}: {exc}")
-            log(f"  {file}: API error, will retry next run ({type(exc).__name__})")
-            continue
+        except BaseException:      # Ctrl+C or an unexpected error: don't leave the frame stuck
+            store.release(file)
+            raise
         store.save_result(file, data, msg.model, "direct", msg.usage)
         log(f"  {file}: {data['screen']}, {len(data['lines'])} line(s)")
 
 
 # --- batch -------------------------------------------------------------------------------------
-def submit_batch(client: anthropic.Anthropic, profile: GameProfile, store: Store, files: list[str]) -> str:
-    requests = [{"custom_id": _custom_id(f), "params": request_params(profile, store.session_dir / "frames" / f)}
-                for f in files]
-    batch = client.messages.batches.create(requests=requests)
-    store.mark_submitted(files, batch.id)
-    return batch.id
+# The Batch API takes at most 256 MB (and 100,000 requests) per batch. Frames are inlined as base64,
+# so a long session is split into several batches, each well under the limit.
+MAX_BATCH_BYTES = 200_000_000
+MAX_BATCH_REQUESTS = 100_000
+
+
+def _chunks(profile: GameProfile, store: Store, files: list[str], max_bytes: int, max_requests: int):
+    """Yield (files, requests, size_bytes) chunks, built one at a time to bound memory."""
+    chunk_files, chunk, size = [], [], 0
+    for f in files:
+        path = _frame_path(store, f)
+        if path is None:
+            continue
+        req = {"custom_id": _custom_id(f), "params": request_params(profile, path)}
+        n = len(json.dumps(req).encode())
+        if chunk and (size + n > max_bytes or len(chunk) >= max_requests):
+            yield chunk_files, chunk, size
+            chunk_files, chunk, size = [], [], 0
+        if n > max_bytes:
+            raise ValueError(f"{f}: a single request is {n / 1e6:.0f} MB, over the batch limit")
+        chunk_files.append(f)
+        chunk.append(req)
+        size += n
+    if chunk:
+        yield chunk_files, chunk, size
+
+
+def submit_batch(client: anthropic.Anthropic, profile: GameProfile, store: Store, files: list[str],
+                 log=print, max_bytes: int | None = None, max_requests: int | None = None) -> list[str]:
+    """Submit frames as one or more batches (split by size). Returns the batch ids.
+    Each batch is recorded as soon as it is created, so a failure on a later chunk keeps the earlier
+    ones; frames of chunks not sent stay in the queue. Missing frame files are marked and skipped."""
+    ids = []
+    for chunk_files, requests, size in _chunks(profile, store, files, max_bytes or MAX_BATCH_BYTES,
+                                               max_requests or MAX_BATCH_REQUESTS):
+        try:
+            batch = client.messages.batches.create(requests=requests)
+        except ACCOUNT as exc:
+            raise AccountError(f"{type(exc).__name__}: {exc}") from exc
+        store.mark_submitted(chunk_files, batch.id)
+        ids.append(batch.id)
+        log(f"  batch {batch.id}: {len(chunk_files)} frames, {size / 1e6:.1f} MB")
+    return ids
 
 
 def collect_batch(client: anthropic.Anthropic, store: Store, batch_id: str, log=print) -> bool:
     """Store results of a finished batch. Returns False if it is still running."""
-    batch = client.messages.batches.retrieve(batch_id)
+    try:
+        batch = client.messages.batches.retrieve(batch_id)
+    except ACCOUNT as exc:
+        raise AccountError(f"{type(exc).__name__}: {exc}") from exc
     if batch.processing_status != "ended":
         c = batch.request_counts
         log(f"  batch {batch_id}: {batch.processing_status} "
@@ -170,7 +247,13 @@ def collect_batch(client: anthropic.Anthropic, store: Store, batch_id: str, log=
             ok += 1
         else:
             err = getattr(item.result, "error", None)
-            store.save_failure(file, f"batch {item.result.type}: {getattr(getattr(err, 'error', err), 'message', '')}")
+            inner = getattr(err, "error", err)
+            kind = getattr(inner, "type", "") or ""
+            # Only a request the API rejected as invalid is the frame's fault; server errors,
+            # overload, expiry and cancellation are retried without using up attempts.
+            counts = item.result.type == "errored" and kind == "invalid_request_error"
+            store.save_failure(file, f"batch {item.result.type} {kind}: {getattr(inner, 'message', '')}",
+                               count_attempt=counts)
             bad += 1
     store.close_batch(batch_id)
     log(f"  batch {batch_id}: collected {ok} results, {bad} failed (failed frames are retried next run)")
