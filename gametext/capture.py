@@ -90,23 +90,50 @@ class _Status:
         return text, warnings
 
 
+def write_frame(frames_dir: Path, index_path: Path, profile: GameProfile, frame: np.ndarray, t: float,
+                kind: str) -> str:
+    """Save one frame with a unique timestamped name and add it to captures.jsonl."""
+    cfg = profile.capture
+    stamp = datetime.now()
+    name = f"{stamp.strftime('%Y%m%d_%H%M%S_%f')[:-3]}.{cfg.image_format}"
+    k = 1
+    while (frames_dir / name).exists():                  # two saves in the same millisecond
+        name = f"{stamp.strftime('%Y%m%d_%H%M%S_%f')[:-3]}_{k}.{cfg.image_format}"
+        k += 1
+    img = Image.fromarray(np.ascontiguousarray(frame))
+    if cfg.image_format == "jpg":
+        img.save(frames_dir / name, quality=cfg.jpeg_quality)
+    else:
+        img.save(frames_dir / name)
+    with index_path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"file": name, "captured_at": stamp.isoformat(timespec="milliseconds"),
+                            "t": round(t, 3), "game": profile.name, "kind": kind,
+                            "size": list(frame.shape[1::-1])}) + "\n")
+    return name
+
+
 def run_capture(profile: GameProfile, out_root: Path, trace: bool = False, record: bool = False,
                 quiet: bool = False, profile_path: Path | None = None, *,
                 window_factory=GameWindow, recorder_factory=StreamRecorder,
                 clock=time.monotonic, sleep=time.sleep, max_ticks: int | None = None,
-                max_tick_errors: int = 20, status_every: float = 60.0, echo=print) -> Path:
+                max_tick_errors: int = 20, status_every: float = 60.0, echo=print, box: bool = False) -> Path:
     cfg = profile.capture
     session_dir = out_root / profile.name / datetime.now().strftime("%Y%m%d_%H%M%S")
     frames_dir = session_dir / "frames"
     frames_dir.mkdir(parents=True, exist_ok=True)
-    write_session_info(session_dir, profile, profile_path, trace=trace, record=record, window=None)
+    write_session_info(session_dir, profile, profile_path, trace=trace, record=record, window=None,
+                       trigger="box" if box else "stability")
     log = _Log(session_dir / "capture.log")
 
     def warn(msg: str) -> None:
         log(f"WARNING {msg}")
         echo(f"Warning: {msg}", flush=True)
 
-    trigger = StabilityTrigger(cfg.trigger)
+    if box:
+        from .boxtrigger import LiveBoxTrigger
+        trigger = LiveBoxTrigger()
+    else:
+        trigger = StabilityTrigger(cfg.trigger)
     period = 1.0 / cfg.fps
     index_path = session_dir / "captures.jsonl"
     trace_file = (session_dir / "trace.csv").open("w", newline="", buffering=1) if trace else None
@@ -130,21 +157,7 @@ def run_capture(profile: GameProfile, out_root: Path, trace: bool = False, recor
 
     def save(frame: np.ndarray, t: float, kind: str = "settled") -> None:
         nonlocal saved
-        stamp = datetime.now()
-        name = f"{stamp.strftime('%Y%m%d_%H%M%S_%f')[:-3]}.{cfg.image_format}"
-        k = 1
-        while (frames_dir / name).exists():                  # two saves in the same millisecond
-            name = f"{stamp.strftime('%Y%m%d_%H%M%S_%f')[:-3]}_{k}.{cfg.image_format}"
-            k += 1
-        img = Image.fromarray(np.ascontiguousarray(frame))
-        if cfg.image_format == "jpg":
-            img.save(frames_dir / name, quality=cfg.jpeg_quality)
-        else:
-            img.save(frames_dir / name)
-        with index_path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps({"file": name, "captured_at": stamp.isoformat(timespec="milliseconds"),
-                                "t": round(t, 3), "game": profile.name, "kind": kind,
-                                "size": list(frame.shape[1::-1])}) + "\n")
+        name = write_frame(frames_dir, index_path, profile, frame, t, kind)
         saved += 1
         status.saved += 1
         sound.play(warn)
@@ -194,7 +207,7 @@ def run_capture(profile: GameProfile, out_root: Path, trace: bool = False, recor
                         recorder = None
                         update_session_info(session_dir, record_stopped_at=round(now - started, 3))
 
-                result = trigger.update(thumbnail(frame), now)
+                result = trigger.update_frame(frame, now) if box else trigger.update(thumbnail(frame), now)
                 status.ticks += 1
                 status.grab_ms.append(grab_ms)
                 status.max_diff = max(status.max_diff, result.diff)

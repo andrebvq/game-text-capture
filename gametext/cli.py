@@ -44,6 +44,10 @@ def main(argv: list[str] | None = None) -> None:
     cap.add_argument("--trace", action="store_true", help="log per-frame change values to trace.csv for tuning")
     cap.add_argument("--record", action="store_true", help="also save a lossless low-res stream for offline tuning")
     cap.add_argument("--quiet", action="store_true", help="don't print a line for every saved frame")
+    cap.add_argument("--box", action="store_true",
+                     help="experimental: save when a dialogue box's contents stop changing")
+    cap.add_argument("--hotkey", nargs="?", const="F9", metavar="KEY",
+                     help="save a frame only when you press KEY (default F9) instead of automatically")
 
     ext = sub.add_parser("extract", help="transcribe captured frames with Claude")
     ext.add_argument("session", type=Path, help="session folder, e.g. sessions/shinchan/20261201_225645")
@@ -74,8 +78,19 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if args.command == "capture":
         profile_path = find_profile(args.game)
+        if args.hotkey:
+            if args.trace or args.record:
+                parser.error("--trace and --record only apply to automatic capture, not --hotkey")
+            from .hotkey import HotkeyError
+            from .manual import run_hotkey_capture
+            try:
+                run_hotkey_capture(load_profile(profile_path), Path(args.out), args.hotkey,
+                                   profile_path=profile_path.resolve())
+            except HotkeyError as exc:
+                sys.exit(f"Error: {exc}")
+            return
         run_capture(load_profile(profile_path), Path(args.out), trace=args.trace, record=args.record,
-                    quiet=args.quiet, profile_path=profile_path.resolve())
+                    quiet=args.quiet, profile_path=profile_path.resolve(), box=args.box)
     elif args.command == "extract":
         _extract(args)
     elif args.command == "lines":

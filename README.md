@@ -36,9 +36,39 @@ python3 -m venv .venv
 
 ### 1. Capture while you play
 
+**On demand (recommended):** press a key when a line or the game's backlog is on screen.
+
+```bash
+gametext capture --game triangle_strategy --hotkey        # F9; or --hotkey Pause, --hotkey Insert ...
+```
+
+The key is taken over while capture runs, so the game won't see it; pick one the game doesn't use.
+Each press saves the game window and plays the capture sound. A press that would save the same
+picture as the last one, or a black screen, is skipped. Pressing it on the backlog screen is the cheapest
+way to get a whole scene: every line there is finished and has its speaker.
+
+**Automatic:** without `--hotkey`, capture saves a frame whenever the screen settles. It needs no
+input, but in games with a busy interface (battle menus, maps) it saves many frames without dialogue
+and some half-typed lines.
+
 ```bash
 .venv/bin/gametext capture --game shinchan
 ```
+
+**Dialogue-box mode (experimental, best results so far):** add `--box` to save only when a text box
+is on screen and its contents have stopped changing.
+
+```bash
+.venv/bin/gametext capture --game triangle_strategy --box
+```
+
+It looks for a flat block of similar colour covering at least 2% of the screen with text inside.
+It doesn't rely on where the box is or what it looks like, so it should work in other games too.
+A frame is saved once the box's text has been still for a second. A box that was already saved is
+saved again only after new text is typed into it, so buttons that only light up don't trigger saves.
+In a 57-minute Triangle Strategy test, including a battle, it saved about 5 frames a minute.
+About 85% were dialogue, choices or tutorials, and none showed gameplay without text.
+Menus such as shops still get saved, because they are text boxes too.
 
 Leave it running and play normally. You hear a shutter sound each time a frame is saved
 (if `paplay` from pulseaudio-utils is installed). Stop with Ctrl+C. Frames go to
