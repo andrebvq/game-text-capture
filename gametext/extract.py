@@ -65,14 +65,16 @@ Classify the screen:
 - other_text: other story-relevant text in sentences (letters, signs, notes, quest descriptions)
 - no_text: no readable game text (gameplay, loading, fades)
 
-Transcribe the main text of the screen into `lines`, one entry per sentence or speech unit, in reading order. \
-For dialogue screens transcribe only the dialogue box(es), not button hints or HUD labels. For menu screens \
+Transcribe the main text of the screen into `lines`, in reading order: one entry per speech bubble or \
+text box, with all of its rows and sentences joined into one string (a backlog: one entry per logged line; \
+narration: one entry per block of text). For dialogue screens transcribe only the dialogue box(es), not button hints or HUD labels. For menu screens \
 transcribe only the highlighted or explanatory text, not every menu item. For no_text return an empty list.
 
 For each line:
-- speaker: the name shown with the line, exactly as written; empty string if none
-- japanese: the text exactly as shown, keeping punctuation; join a sentence that wraps across \
-box lines into one string. If text is still typing out or cut off, transcribe only what is visible.
+- speaker: the name label shown with the box, exactly as written; empty string if no name is shown. \
+Never describe or guess a speaker from the picture.
+- japanese: the text exactly as shown, keeping punctuation, all rows of the box in one string. \
+If text is still typing out or cut off, transcribe only what is visible.
 - reading: the whole line in hiragana (katakana words may stay katakana)
 - english: a natural English translation faithful to the original
 - complete: true if the line is fully displayed; false if it is still typing out or cut off \
