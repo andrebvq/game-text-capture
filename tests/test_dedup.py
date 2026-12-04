@@ -97,3 +97,21 @@ def test_fragment_takes_completeness_of_finished_line():
 def test_orphan_fragment_is_marked_incomplete():
     out = merge_lines([e(1, "では、港に向かいましょ", complete=0), e(2, "もう？")])
     assert [(o["japanese"], o["complete"]) for o in out] == [("では、港に向かいましょ", 0), ("もう？", 1)]
+
+
+# --- a bubble split into sentences in one frame, whole in another --------------------------------
+def test_sentence_split_in_one_frame_merges_into_the_whole_bubble():
+    out = texts([e(139, "まだかよ！", "剣士", file="a", idx=0), e(139, "なァに、モタついてるンだ！", "剣士", file="a", idx=1),
+                 e(144, "まだかよ！　なァに、モタついてるンだ！", "剣士", file="b", idx=0)])
+    assert out == ["まだかよ！　なァに、モタついてるンだ！"]
+
+
+def test_contained_text_from_another_speaker_or_much_later_stays():
+    whole = e(10, "わかった。明日また来るよ。", "A", file="w")
+    assert len(texts([e(5, "明日また来るよ。", "B", file="x"), whole])) == 2
+    assert len(texts([e(100, "明日また来るよ。", "A", file="y"), whole])) == 2
+
+
+def test_contained_text_on_the_same_screen_stays():
+    out = texts([e(1, "そうだ。", file="s", idx=0), e(1, "そうだ。それでいい。", "A", file="s", idx=1)])
+    assert len(out) == 2
