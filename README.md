@@ -66,9 +66,15 @@ It looks for a flat block of similar colour covering at least 2% of the screen w
 It doesn't rely on where the box is or what it looks like, so it should work in other games too.
 A frame is saved once the box's text has been still for a second. A box that was already saved is
 saved again only after new text is typed into it, so buttons that only light up don't trigger saves.
+Looping animations inside the box, such as a blinking "next" arrow, are ignored: a change counts
+only if the box looks unlike anything it showed in the last 2 seconds.
+A line you skip within a second of it finishing is not saved.
 In a 57-minute Triangle Strategy test, including a battle, it saved about 5 frames a minute.
 About 85% were dialogue, choices or tutorials, and none showed gameplay without text.
-Menus such as shops still get saved, because they are text boxes too.
+In a 22-minute Final Fantasy Tactics test with the same settings, it missed one line (skipped
+within a second) and 5 of 61 saves were junk (title, pause and battle screens).
+Menus such as shops still get saved, because they are text boxes too. Text with no box around it
+(narration on a textured background, chapter titles) is saved only when its background is flat.
 
 Leave it running and play normally. You hear a shutter sound each time a frame is saved
 (if `paplay` from pulseaudio-utils is installed). Stop with Ctrl+C. Frames go to

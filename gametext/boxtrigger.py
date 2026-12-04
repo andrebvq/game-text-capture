@@ -30,6 +30,8 @@ class BoxParams:
     typing_ticks: int = 3     # a box seen before is saved again only after changing this many ticks in a row
     new_pixels: int = 10      # box content must differ from the last save in this many pixels
     ui_time: float = 30.0     # a region whose contents never change for this long is interface
+    loop_time: float = 2.0    # a change that matches anything shown in the box this recently is a
+                              # looping animation (blinking "next" arrow), not new text
 
 
 @dataclass
@@ -50,6 +52,7 @@ class _Track:
     last_seen: float = 0.0
     run: int = 0              # consecutive ticks with changing contents
     typed: bool = True        # new box, or contents typed since the last save
+    history: list = field(default_factory=list)   # (t, content) seen in the last loop_time seconds
 
 
 def find_boxes(frame: np.ndarray, p: BoxParams) -> list[Box]:
@@ -118,7 +121,8 @@ class BoxTrigger:
             else:
                 x0, y0, x1, y1 = tr.bbox            # compare the same area every frame
                 content = gray[y0:y1, x0:x1]
-                if _changed(content, tr.content, p) >= p.still_pixels:
+                tr.history = [(ht, h) for ht, h in tr.history if t - ht <= p.loop_time]
+                if all(_changed(content, h, p) >= p.still_pixels for _, h in tr.history):
                     tr.last_change, tr.still_since = t, None
                     tr.run += 1
                     if tr.run >= p.typing_ticks:
@@ -128,6 +132,8 @@ class BoxTrigger:
                     if tr.still_since is None:
                         tr.still_since = t
                 tr.content = content
+            if not tr.history or tr.history[-1][0] != t:
+                tr.history.append((t, tr.content))
             if tr in new_tracks:
                 continue
             content = tr.content
