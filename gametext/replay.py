@@ -110,6 +110,25 @@ def brightness_of_recorded(frame: np.ndarray) -> float:
     return float(frame[::k, ::k].mean())
 
 
+def recorded_trigger(session_dir: Path) -> str:
+    """'box' or 'stability': the trigger a session was captured with (older sessions: stability)."""
+    return (read_session_info(session_dir) or {}).get("trigger", "stability")
+
+
+def replay_box(session_dir: Path, params=None) -> dict:
+    """Run the box trigger over a recording. Returns {"fires": [t, ...], "n_ticks", "duration"}.
+    The recording keeps every STEP-th pixel of the frame; the trigger resizes it to its own width
+    (320 px) as the live loop does, so it sees nearly the same picture."""
+    from .boxtrigger import BoxTrigger
+    trig = BoxTrigger(params)
+    fires, n, t_last = [], 0, 0.0
+    for t, frame in iter_recording(session_dir):
+        if trig.update(frame, t)["fire"]:
+            fires.append(t)
+        n, t_last = n + 1, t
+    return {"fires": fires, "n_ticks": n, "duration": t_last}
+
+
 def replay(session_dir: Path, params: TriggerParams | None = None) -> list[dict]:
     """Per-tick results of one trigger over a recording (settings default to the session's own)."""
     params = params or recorded_params(session_dir)
