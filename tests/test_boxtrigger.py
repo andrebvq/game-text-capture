@@ -57,3 +57,18 @@ def test_interface_labels_flipping_are_not_dialogue():
     frames = [scene(bar=(230, 230, 230))] * 30 + [scene(bar=(120, 120, 120))] * 30 + [scene(bar=(230, 230, 230))] * 30
     fires = run(frames)
     assert len(fires) <= 1 and all(f < 30 for f in fires)   # at most once, when the bar first appears
+
+
+def with_arrow(frame, phase):
+    """A blinking 'next' arrow in the box corner, cycling every 10 ticks (as in FFT)."""
+    f = frame.copy()
+    if phase % 10 < 5:
+        f[140:146, 248:254] = (90, 60, 40)
+    return f
+
+
+def test_a_blinking_next_arrow_does_not_stop_the_line_being_saved():
+    line2 = "次の台詞です。"
+    frames = [scene()] * 5 + typed(LINE) + [scene(LINE)] * 30 + typed(line2) + [scene(line2)] * 30
+    frames = [with_arrow(f, i) for i, f in enumerate(frames)]
+    assert len(run(frames)) == 2
