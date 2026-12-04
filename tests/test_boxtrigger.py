@@ -72,3 +72,29 @@ def test_a_blinking_next_arrow_does_not_stop_the_line_being_saved():
     frames = [scene()] * 5 + typed(LINE) + [scene(LINE)] * 30 + typed(line2) + [scene(line2)] * 30
     frames = [with_arrow(f, i) for i, f in enumerate(frames)]
     assert len(run(frames)) == 2
+
+
+def two_bubbles(top, bottom):
+    im = Image.fromarray(BG.copy())
+    d = ImageDraw.Draw(im)
+    font = ImageFont.truetype(str(FONT), 12)
+    for box, text in (((30, 15, 230, 55), top), ((90, 110, 290, 150), bottom)):
+        if text is not None:
+            d.rectangle(box, fill=(225, 210, 190))
+            d.text((box[0] + 8, box[1] + 10), text, font=font, fill=(40, 30, 30))
+    return np.asarray(im)
+
+
+def test_two_bubbles_finishing_a_moment_apart_give_one_save():
+    a, b = "上の吹き出しです。", "下の吹き出しはもう少し長い台詞です。"
+    frames = [two_bubbles(None, None)] * 5
+    frames += [two_bubbles(a[:k], b[:k]) for k in range(1, len(a) + 1)]          # both type together
+    frames += [two_bubbles(a, b[:k]) for k in range(len(a) + 1, len(b) + 1)]     # top done first
+    frames += [two_bubbles(a, b)] * 30
+    assert len(run(frames)) == 1
+
+
+def test_a_screen_shown_again_is_not_saved_again():
+    card, other = scene(LINE), scene("別の台詞です。")
+    frames = [scene()] * 5 + [card] * 25 + [scene()] * 10 + [other] * 25 + [scene()] * 10 + [card] * 25
+    assert len(run(frames)) == 2              # the card once, the other line once

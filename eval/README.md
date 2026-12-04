@@ -3,7 +3,20 @@
 Nothing in `gametext/` depends on this folder. The ground truth here is game-specific; the tool
 itself stays game-agnostic.
 
-## Trigger: when to capture
+## Older stability trigger: when to capture
+
+This section is about the `--stability` trigger, the default before the text-box trigger. Three
+fixes for it are available as profile settings, off by default:
+
+```toml
+[capture.trigger]
+pre_change = true          # also save the frame just before a big change (text up too briefly to settle)
+noise_reset_ticks = 3      # after a fade or scene change, forget what was "background noise"
+fire_on_pending = false    # don't capture on the first frame of a change
+```
+
+On the Triangle Strategy recording they capture 123 of 201 lines complete instead of 100 (a timer
+with the same number of captures gets 87–89), for about 17% more frames.
 
 ```bash
 .venv/bin/python eval/run.py sessions/triangle_strategy/20261201_234633 --oracle triangle_strategy --defaults \
@@ -35,4 +48,15 @@ Scores the b025d08 merge and the current one against `data/dedup_triangle_strate
 hand-labelled from all 342 per-frame story lines (179 distinct lines; built by
 `make_dedup_fixture.py`, which lists every judgement). Draft labels: spot-check before relying on them.
 
-Both scripts open sessions read-only.
+## Missed lines: still stretches with no save
+
+```bash
+.venv/bin/gametext replay sessions/fft/20261204_001551 --out /tmp/fires.json     # optional: a replay
+.venv/bin/python eval/still_gaps.py sessions/fft/20261204_001551 [--fires /tmp/fires.json]
+```
+
+Lists every stretch of the recording where the screen held still for a second or more with no save
+nearby (live saves, or a replay's with `--fires`), and draws them on a contact sheet. Bubbles on
+that sheet are missed lines; the rest is usually title cards, credits, or text with no box.
+
+All scripts open sessions read-only.

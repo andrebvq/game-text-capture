@@ -1,11 +1,11 @@
-"""Prototype of a game-agnostic dialogue-box trigger (offline only).
+"""Game-agnostic text-box trigger: the default capture trigger.
 
-A dialogue box is a mass of near-identical pixels, anywhere on screen, that
+A text box is a mass of near-identical pixels, anywhere on screen, that
   1. comes and goes: a flat region that stays put with unchanging contents for a long time is
      interface (HUD bar, frame border), learned while running, no per-game setting;
   2. contains text: small sharp marks that a median filter removes;
-  3. finishes: its contents stop changing (typing done) -> save once.
-Works on frames ~320 px wide (the recordings are 322x181)."""
+  3. finishes: its contents stop changing (typing done; looping animations ignored) -> save once.
+Works on frames ~320 px wide; the live loop resizes each frame to that width."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -32,6 +32,9 @@ class BoxParams:
     ui_time: float = 30.0     # a region whose contents never change for this long is interface
     loop_time: float = 2.0    # a change that matches anything shown in the box this recently is a
                               # looping animation (blinking "next" arrow), not new text
+    wait_others: float = 2.0  # a finished box waits up to this long for other boxes still changing
+                              # (two bubbles that finish a moment apart give one save, not two)
+    recent_saves: int = 20    # skip a save whose boxes all look like those of one of the last N saves
 
 
 @dataclass
@@ -102,6 +105,7 @@ class BoxTrigger:
     def __init__(self, p: BoxParams | None = None):
         self.p = p or BoxParams()
         self.tracks: list[_Track] = []
+        self.saved: list[list[tuple]] = []      # (bbox, content) of the boxes in each recent save
 
     def update(self, frame: np.ndarray, t: float) -> dict:
         """Returns {"fire": bool, "boxes": n, "ui": n}."""
@@ -112,7 +116,7 @@ class BoxTrigger:
             h = round(gray.shape[0] * p.width / gray.shape[1])
             gray = np.asarray(Image.fromarray(gray).resize((p.width, h), Image.BOX))
         boxes = find_boxes(frame, p)
-        new_tracks, fire, ui = [], False, 0
+        new_tracks, ready, ui = [], [], 0
         for b in boxes:
             tr = next((tr for tr in self.tracks if _iou(tr.bbox, b.bbox) > 0.6), None)
             if tr is None:
@@ -145,12 +149,30 @@ class BoxTrigger:
             if tr.still_since is not None and t - tr.still_since >= p.still_time and tr.typed:
                 if tr.saved_content is None or tr.saved_content.shape != content.shape or \
                         _changed(content, tr.saved_content, p) >= p.new_pixels:
-                    fire = True
-                    tr.saved_content = content.copy()
+                    ready.append(tr)
+        live = [tr for tr in new_tracks if t - tr.last_change <= p.ui_time]
+        fire = False
+        if ready:
+            busy = any(tr.still_since is None for tr in live)
+            waited = t - min(tr.still_since for tr in ready) - p.still_time
+            if not busy or waited >= p.wait_others:
+                sig = [(tr.bbox, tr.content.copy()) for tr in live]
+                fire = not any(self._same(sig, old) for old in self.saved)
+                if fire and p.recent_saves > 0:
+                    self.saved = (self.saved + [sig])[-p.recent_saves:]
+                for tr in ready:
+                    tr.saved_content = tr.content.copy()
                     tr.typed = False
         # a box missed for a moment (detector flicker) keeps its state for a second
         self.tracks = new_tracks + [tr for tr in self.tracks if tr not in new_tracks and t - tr.last_seen < 1.0]
         return {"fire": fire, "boxes": len(boxes), "ui": ui}
+
+    def _same(self, sig: list[tuple], old: list[tuple]) -> bool:
+        """Every box now on screen shows what a box of an earlier save showed."""
+        return bool(sig) and all(
+            any(_iou(b, ob) > 0.6 and c.shape == oc.shape and _changed(c, oc, self.p) < self.p.new_pixels
+                for ob, oc in old)
+            for b, c in sig)
 
 
 class LiveBoxTrigger:

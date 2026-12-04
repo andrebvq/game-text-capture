@@ -38,14 +38,16 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="gametext")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    cap = sub.add_parser("capture", help="watch a game window and save frames when the screen settles")
+    cap = sub.add_parser("capture", help="watch a game window and save frames when a text box settles")
     cap.add_argument("--game", required=True, help="profile name in games/ or path to a .toml")
     cap.add_argument("--out", default="sessions", help="output root (default: ./sessions)")
     cap.add_argument("--trace", action="store_true", help="log per-frame change values to trace.csv for tuning")
     cap.add_argument("--record", action="store_true", help="also save a lossless low-res stream for offline tuning")
     cap.add_argument("--quiet", action="store_true", help="don't print a line for every saved frame")
     cap.add_argument("--box", action="store_true",
-                     help="experimental: save when a dialogue box's contents stop changing")
+                     help="save when a text box's contents stop changing (the default; kept for old commands)")
+    cap.add_argument("--stability", action="store_true",
+                     help="use the older trigger: save whenever the whole screen settles")
     cap.add_argument("--hotkey", nargs="?", const="F9", metavar="KEY",
                      help="save a frame only when you press KEY (default F9) instead of automatically")
 
@@ -73,6 +75,8 @@ def main(argv: list[str] | None = None) -> None:
     rep.add_argument("--set", action="append", default=[], metavar="SETTING=VALUE",
                      help="change a trigger setting (repeatable), e.g. --set pre_change=true")
     rep.add_argument("--blank", type=float, help="treat frames darker than this as blank, like capture does")
+    rep.add_argument("--trigger", choices=("box", "stability"),
+                     help="trigger to replay (default: the one the session was captured with)")
     rep.add_argument("--out", type=Path, help="write the capture times as JSON")
 
     args = parser.parse_args(argv)
@@ -89,8 +93,10 @@ def main(argv: list[str] | None = None) -> None:
             except HotkeyError as exc:
                 sys.exit(f"Error: {exc}")
             return
+        if args.box and args.stability:
+            sys.exit("Error: --box and --stability are two different triggers; pick one")
         run_capture(load_profile(profile_path), Path(args.out), trace=args.trace, record=args.record,
-                    quiet=args.quiet, profile_path=profile_path.resolve(), box=args.box)
+                    quiet=args.quiet, profile_path=profile_path.resolve(), box=not args.stability)
     elif args.command == "extract":
         _extract(args)
     elif args.command == "lines":
@@ -195,16 +201,24 @@ def _replay(args) -> None:
     import dataclasses
     import json
 
-    from .replay import recorded_params, replay_many
+    from .boxtrigger import BoxParams
+    from .replay import recorded_params, recorded_trigger, replay_box, replay_many
 
-    params = recorded_params(args.session)
+    which = args.trigger or recorded_trigger(args.session)
+    params = BoxParams() if which == "box" else recorded_params(args.session)
     for item in args.set:
         key, _, value = item.partition("=")
         if not hasattr(params, key):
-            sys.exit(f"Unknown trigger setting '{key}'")
+            sys.exit(f"Unknown {which} trigger setting '{key}'")
         cur = getattr(params, key)
         val = value.lower() in ("1", "true", "yes") if isinstance(cur, bool) else type(cur)(value)
         params = dataclasses.replace(params, **{key: val})
+    if which == "box":
+        r = replay_box(args.session, params)
+        print(f"box trigger: {r['n_ticks']} ticks over {r['duration']:.0f} s: {len(r['fires'])} captures")
+        if args.out:
+            args.out.write_text(json.dumps({"trigger": "box", "params": dataclasses.asdict(params), **r}))
+        return
     r = replay_many(args.session, {"replay": params}, blank_brightness=args.blank)["replay"]
     print(f"{r['n_ticks']} ticks over {r['duration']:.0f} s: {len(r['fires'])} captures "
           f"({len(r['pre_change'])} pre-change), {len(r['blank'])} blank")
