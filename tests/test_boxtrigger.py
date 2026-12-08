@@ -1,4 +1,4 @@
-"""The experimental dialogue-box trigger on synthetic 320x180 scenes."""
+"""The default text-box trigger on synthetic 320x180 scenes."""
 from pathlib import Path
 
 import numpy as np
@@ -98,3 +98,34 @@ def test_a_screen_shown_again_is_not_saved_again():
     card, other = scene(LINE), scene("別の台詞です。")
     frames = [scene()] * 5 + [card] * 25 + [scene()] * 10 + [other] * 25 + [scene()] * 10 + [card] * 25
     assert len(run(frames)) == 2              # the card once, the other line once
+
+
+def test_lines_shown_at_once_in_the_same_box_are_each_saved():
+    """Instant text: each new line replaces the last in one tick, with no typing to watch."""
+    lines = [LINE, "はい、わかりました。", "それでは参りましょう。"]
+    frames = [scene()] * 5 + [f for ln in lines for f in [scene(ln)] * 20]
+    assert len(run(frames)) == 3
+
+
+def test_a_short_reply_typed_in_two_ticks_is_saved():
+    frames = [scene()] * 5 + typed(LINE) + [scene(LINE)] * 20 + [scene("は"), scene("はい。")] + [scene("はい。")] * 20
+    assert len(run(frames)) == 2
+
+
+def test_a_label_changing_colour_is_not_new_text():
+    lit, dim = scene(bar=(230, 230, 230)), scene(bar=(120, 120, 120))
+    frames = [lit] * 30 + ([dim] * 15 + [lit] * 15) * 3
+    assert len(run(frames)) <= 1
+
+
+def test_filtering_only_what_changed_gives_the_same_result_as_filtering_everything():
+    from scipy import ndimage as ndi
+
+    from gametext.boxtrigger import _Median
+    med, frame = _Median(5), BG.copy()
+    for k in range(6):
+        if k:
+            y, x = rng.integers(0, 170), rng.integers(0, 310)
+            frame = frame.copy()
+            frame[y:y + 10, x:x + 10] = rng.integers(0, 255, 3)          # a change anywhere, edges too
+        assert np.array_equal(med(frame), ndi.median_filter(frame, size=(5, 5, 1)))

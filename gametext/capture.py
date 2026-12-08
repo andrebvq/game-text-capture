@@ -131,7 +131,7 @@ def run_capture(profile: GameProfile, out_root: Path, trace: bool = False, recor
 
     if box:
         from .boxtrigger import LiveBoxTrigger
-        trigger = LiveBoxTrigger()
+        trigger = LiveBoxTrigger(cfg.box)
     else:
         trigger = StabilityTrigger(cfg.trigger)
     period = 1.0 / cfg.fps
