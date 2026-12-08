@@ -76,10 +76,6 @@ class Store:
         if "complete" not in cols:      # databases created before the flag existed
             self.db.execute("ALTER TABLE lines ADD COLUMN complete INTEGER NOT NULL DEFAULT 1")
         self._register_frames()
-        with self.db:
-            # A --direct run stopped mid-request (Ctrl+C, crash) leaves its frame 'submitted' with no
-            # batch; nothing is waiting for it, so put it back in the queue.
-            self.db.execute("UPDATE frames SET status = 'pending' WHERE status = 'submitted' AND batch_id IS NULL")
 
     def _register_frames(self) -> None:
         """Add any captured frame not yet known (from captures.jsonl). Existing rows are untouched.
@@ -107,8 +103,14 @@ class Store:
 
     # --- queries -----------------------------------------------------------------------------
     def todo(self, max_attempts: int = 3, limit: int | None = None) -> list[str]:
+        """Frames to send next. Called only when about to send, so a status check in another
+        terminal never touches a frame that a running --direct is sending."""
         if limit is not None and limit < 1:
             raise ValueError("limit must be at least 1")
+        with self.db:
+            # A --direct run stopped mid-request (Ctrl+C, crash) leaves its frame 'submitted' with no
+            # batch; nothing is waiting for it, so put it back in the queue.
+            self.db.execute("UPDATE frames SET status = 'pending' WHERE status = 'submitted' AND batch_id IS NULL")
         sql = ("SELECT file FROM frames WHERE status IN ('pending', 'failed') AND attempts < ? "
                "ORDER BY t, file")
         rows = self.db.execute(sql + (f" LIMIT {int(limit)}" if limit else ""), (max_attempts,))
@@ -192,6 +194,14 @@ class Store:
         with self.db:
             self.db.execute("UPDATE frames SET status = 'failed', error = ?, attempts = attempts + ? "
                             "WHERE file = ? AND status != 'done'", (error[:500], int(count_attempt), file))
+
+    def drop_batch(self, batch_id: str) -> int:
+        """A batch the API no longer knows (results expire after 29 days): its frames go back in the
+        queue without using up attempts. Returns how many."""
+        with self.db:
+            self.db.execute("UPDATE batches SET status = 'expired' WHERE id = ?", (batch_id,))
+            return self.db.execute("UPDATE frames SET status = 'pending', batch_id = NULL "
+                                   "WHERE batch_id = ? AND status = 'submitted'", (batch_id,)).rowcount
 
     def close_batch(self, batch_id: str) -> None:
         with self.db:

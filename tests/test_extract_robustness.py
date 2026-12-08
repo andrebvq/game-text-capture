@@ -188,7 +188,7 @@ def test_cli_auth_error_exits_with_a_message(tmp_path, capsys, monkeypatch):
     with pytest.raises(SystemExit) as exc:
         cli.main(["extract", str(sess), "--direct", "5"])
     assert exc.value.code == 1
-    assert "rejected the account or key" in capsys.readouterr().err
+    assert "rejected the key or account" in capsys.readouterr().err
     assert Store(sess).todo() == ["f0.jpg", "f1.jpg"]
 
 
@@ -228,3 +228,38 @@ def test_malformed_line_in_a_batch_result_fails_that_frame_only(tmp_path):
         assert collect_batch(client, s, b, log=lambda *_: None)
     assert s.open_batches() == []
     assert s.counts() == {"done": 1, "failed": 1}
+
+
+def test_no_credit_stops_the_run_without_using_up_retries(tmp_path):
+    s = Store(make_session(tmp_path, n=2))
+    broke = FakeClient(behaviour=lambda p: (_ for _ in ()).throw(api_error(
+        anthropic.BadRequestError, 400, "Your credit balance is too low to access the Anthropic API.")))
+    with pytest.raises(AccountError):
+        run_direct(broke, PROFILE, s, s.todo(), log=lambda *_: None)
+    assert len(broke.messages.calls) == 1 and s.todo() == ["f0.jpg", "f1.jpg"]
+
+
+def test_checking_progress_does_not_requeue_the_frame_a_direct_run_is_sending(tmp_path):
+    sess = make_session(tmp_path, n=2)
+    running = Store(sess)
+    running.mark_submitted(["f0.jpg"], None)                   # being sent right now
+    Store(sess).counts()                                       # `gametext extract SESSION` elsewhere
+    assert running.db.execute("SELECT status FROM frames WHERE file = 'f0.jpg'").fetchone()[0] == "submitted"
+
+
+def test_an_expired_batch_requeues_its_frames_and_does_not_block_the_others(tmp_path):
+    s = Store(make_session(tmp_path, n=2))
+    client = FakeClient()
+    submit_batch(client, PROFILE, s, ["f0.jpg"], log=lambda *_: None)
+    submit_batch(client, PROFILE, s, ["f1.jpg"], log=lambda *_: None)
+    gone, alive = s.open_batches()
+    real_retrieve = client.messages.batches.retrieve
+
+    def retrieve(batch_id):
+        if batch_id == gone:
+            raise api_error(anthropic.NotFoundError, 404)
+        return real_retrieve(batch_id)
+    client.messages.batches.retrieve = retrieve
+    for b in s.open_batches():
+        assert collect_batch(client, s, b, log=lambda *_: None)
+    assert s.open_batches() == [] and s.todo() == ["f0.jpg"] and s.gave_up() == []

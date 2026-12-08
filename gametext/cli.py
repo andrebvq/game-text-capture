@@ -151,7 +151,7 @@ def _extract(args) -> None:
                         break
                     time.sleep(60)
         except AccountError as exc:
-            print(f"Stopped: the API rejected the account or key ({exc}). Frames were not counted as "
+            print(f"Stopped: the API rejected the key or account, or it has no credit ({exc}). Frames were not counted as "
                   "failed attempts; fix the key and run again.", file=sys.stderr)
             _summary(store, args.max_attempts)
             sys.exit(1)
@@ -201,14 +201,14 @@ def _replay(args) -> None:
     import dataclasses
     import json
 
-    from .boxtrigger import BoxParams
-    from .replay import recorded_params, recorded_trigger, replay_box, replay_many
+    from .replay import recorded_box_params, recorded_params, recorded_trigger, replay_box, replay_many
 
     which = args.trigger or recorded_trigger(args.session)
-    params = BoxParams() if which == "box" else recorded_params(args.session)
+    params = recorded_box_params(args.session) if which == "box" else recorded_params(args.session)
+    names = {f.name for f in dataclasses.fields(params)}
     for item in args.set:
-        key, _, value = item.partition("=")
-        if not hasattr(params, key):
+        key, eq, value = item.partition("=")
+        if not eq or key not in names:
             sys.exit(f"Unknown {which} trigger setting '{key}'")
         cur = getattr(params, key)
         val = value.lower() in ("1", "true", "yes") if isinstance(cur, bool) else type(cur)(value)

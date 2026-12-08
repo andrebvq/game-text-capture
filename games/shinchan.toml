@@ -14,10 +14,20 @@ image_format = "jpg"
 jpeg_quality = 92
 blank_brightness = 8     # skip black loading screens
 
-[capture.trigger]
+[capture.trigger]        # the older --stability trigger only
 stable_seconds = 0.35    # nothing new on screen for this long -> capture
 motion_threshold = 6.0   # whole-frame change that always counts as motion (scene cuts, fades)
 cell_threshold = 5.0     # per-tile change that counts (catches characters typing out)
 grid = [16, 9]           # tiles (cols, rows)
 history_seconds = 3.0    # a tile only counts as changing if unlike every frame in this window
 min_novel_ticks = 2      # change must persist 2 consecutive ticks (ignores lone flickers)
+
+[capture.box]            # the text-box trigger (default); these are the defaults
+still_time = 1.0         # seconds a box's text must stay still before it is saved
+wait_others = 2.0        # a finished box waits up to this long for other boxes still changing
+recent_saves = 20        # skip a save whose boxes all look like one of the last N saves
+loop_time = 2.0          # a change matching anything shown in the last N seconds is an animation
+ui_time = 30.0           # a box unchanged for this long is interface, not dialogue
+min_area = 0.02          # a box covers at least this share of the screen
+typing_ticks = 3         # ticks of typing that make a box saved before count as new text
+new_pixels = 10          # a box must differ from its last save by this many pixels

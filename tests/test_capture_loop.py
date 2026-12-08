@@ -116,6 +116,26 @@ def test_status_line_and_frozen_screen_warning(tmp_path):
     assert "has not changed at all" in out
 
 
+def test_box_trigger_health_check_sees_a_moving_screen_as_alive(tmp_path):
+    """The default trigger reports how much the screen changed, not how many boxes it found: a
+    minute of play with no text box on screen is not a frozen game."""
+    rng = np.random.default_rng(1)
+    moving = [rng.integers(0, 255, (90, 160, 3), dtype=np.uint8) for _ in range(40)]
+    session, saved, out = run(tmp_path, FakeWindow(moving), 40, status_every=2.0, box=True)
+    assert "[status]" in out and "has not changed at all" not in out
+    session, saved, out = run(tmp_path / "b", FakeWindow([moving[0]] * 40), 40, status_every=2.0, box=True)
+    assert "has not changed at all" in out
+
+
+def test_box_settings_come_from_the_profile_and_are_recorded(tmp_path):
+    toml = tmp_path / "g.toml"
+    toml.write_text('name = "g"\nwindow_title = "G"\n[capture.box]\nstill_time = 0.6\n')
+    profile = replace(load_profile(toml), capture=replace(load_profile(toml).capture, sound=None))
+    assert profile.capture.box.still_time == 0.6
+    session, saved, out = run(tmp_path, FakeWindow(screens(30)), 30, profile=profile, box=True)
+    assert session_profile(session).capture.box.still_time == 0.6       # replay gets it back
+
+
 def test_session_json_records_settings_and_window(tmp_path):
     session, saved, out = run(tmp_path, FakeWindow(screens(30)), 30, trace=True)
     info = read_session_info(session)

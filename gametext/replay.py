@@ -59,6 +59,15 @@ def recorded_params(session_dir: Path, warn=None) -> TriggerParams:
     return session_profile(session_dir).capture.trigger
 
 
+def recorded_box_params(session_dir: Path):
+    """The text-box settings the session was captured with (sessions from before they were
+    recorded in session.json: the current defaults)."""
+    from .boxtrigger import BoxParams
+    if not read_session_info(session_dir):
+        return BoxParams()
+    return session_profile(session_dir).capture.box
+
+
 def replay_many(session_dir: Path, configs: dict[str, TriggerParams], blank_brightness: float | None = None,
                 ticks: bool = False) -> dict[str, dict]:
     """Run several triggers over one decoding pass of a recording.

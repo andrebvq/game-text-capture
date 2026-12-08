@@ -74,8 +74,9 @@ How it decides when to save:
   second of it finishing is not saved.
 - Looping animations inside a box, such as a blinking "next" arrow, are ignored: a change counts
   only if the box looks unlike anything it showed in the last 2 seconds.
-- A box that was already saved is saved again only after new text is typed into it, so buttons
-  that only light up don't trigger saves.
+- A box that was already saved is saved again only when new text appears in it, typed out or
+  shown all at once (games set to instant text). A button that only lights up or dims doesn't
+  count.
 - When two boxes are on screen, a finished one waits up to 2 seconds for the other, so both
   usually land in one save.
 - A save whose boxes all look like those of one of the last 20 saves is skipped (a profile card
@@ -83,7 +84,8 @@ How it decides when to save:
 
 Menus such as shops still get saved, because they are text boxes too; extraction labels them as
 menus and `gametext lines` leaves them out. Text with no box around it (narration on a textured
-background, chapter titles) is saved only when its background is flat.
+background, chapter titles) is saved only when its background is flat. Black screens (loading,
+fades) are skipped, but a line of text on a black screen is kept.
 
 While it runs:
 
@@ -119,9 +121,13 @@ export ANTHROPIC_API_KEY=...               # or pass --key-file path/to/key
   Long sessions are split into several batches (each under 200 MB; the API's limit is 256 MB).
 - `--direct N` sends N frames immediately at normal price, which is handy for a quick try.
   Stopping it with Ctrl+C is safe: the frame being sent goes back in the queue.
-- A rejected API key stops the run without counting against any frame. Network, overload and
+- A rejected API key or an account with no credit left stops the run without counting against
+  any frame. Network, overload and
   rate-limit errors don't count either; a frame gives up only after 3 failures of its own
   (bad output, invalid request). The summary says how many gave up; `--errors` lists them.
+- A batch that no longer exists on the API (results are kept for 29 days) is skipped and its
+  frames go back in the queue.
+- Running `gametext extract SESSION` to check progress is safe while another run is sending.
 
 For every frame, Claude returns:
 
@@ -167,9 +173,9 @@ per-frame values to `trace.csv`.
 ```
 
 - `gametext replay SESSION [--set setting=value ...]` re-runs the trigger the session was
-  captured with (`--trigger box|stability` to choose another) and prints how many frames it
-  would save. Text-box settings are the fields of `BoxParams` in `gametext/boxtrigger.py`, e.g.
-  `--set still_time=0.8`.
+  captured with, using the settings recorded in its `session.json` (`--trigger box|stability`
+  to choose another), and prints how many frames it would save. Try a setting with e.g.
+  `--set still_time=0.8`; to keep it for a game, put it in the profile (see below).
 - `eval/still_gaps.py SESSION [--fires fires.json]` lists the moments where the screen held
   still for a second or more but nothing was saved, against the live saves or a replay, and draws
   them on a contact sheet (`still_gaps_<session>.png`). Bubbles on that sheet are missed lines.
@@ -203,14 +209,24 @@ window_title = "MY GAME"          # part of the window title is enough, any capi
 region = [0.0, 0.04, 1.0, 1.0]    # part of the window to watch: [left, top, right, bottom]; here it skips the title bar
 ```
 
-Every other setting has a generic default; see `games/shinchan.toml` for the full list.
-Then run `gametext capture --game my_game`.
+Every other setting has a generic default; see `games/shinchan.toml` for the full list. To
+change how the text-box trigger behaves for one game, add a `[capture.box]` section, for example:
+
+```toml
+[capture.box]
+still_time = 0.8                  # save sooner after a line finishes (for fast readers)
+```
+
+The settings are the fields of `BoxParams` in `gametext/boxtrigger.py`; each session records the
+ones it used. Then run `gametext capture --game my_game`.
 
 ## Development
 
 ```bash
 .venv/bin/python -m pytest
 ```
+
+Ideas worth revisiting later are in [`BACKLOG.md`](BACKLOG.md).
 
 Project layout:
 
@@ -220,7 +236,7 @@ gametext/
   boxtrigger.py  decide when to capture: the text-box trigger (default)
   trigger.py     the older whole-screen stability trigger
   hotkey.py      global hotkey; manual.py captures on key presses
-  capture.py     capture loop
+  capture.py     capture loop; filters.py skips black screens
   record.py      optional low-resolution recording; replay.py re-runs a trigger on it
   extract.py     Claude request, structured output, batch submit/collect
   store.py       per-session SQLite store (resumable, never overwrites)

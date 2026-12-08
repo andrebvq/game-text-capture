@@ -5,6 +5,7 @@ import sys
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
+from .boxtrigger import BoxParams
 from .trigger import TriggerParams
 
 if sys.version_info >= (3, 11):
@@ -21,7 +22,8 @@ class CaptureConfig:
     image_format: str = "jpg"      # jpg | png
     jpeg_quality: int = 92
     blank_brightness: float = 8.0  # mean brightness below this = black/loading screen, skipped
-    trigger: TriggerParams = field(default_factory=TriggerParams)
+    trigger: TriggerParams = field(default_factory=TriggerParams)   # [capture.trigger]: --stability only
+    box: BoxParams = field(default_factory=BoxParams)               # [capture.box]: the text-box trigger
 
     def __post_init__(self) -> None:
         left, top, right, bottom = self.region
@@ -54,24 +56,26 @@ def load_profile(path: str | Path) -> GameProfile:
     path = Path(path)
     with path.open("rb") as f:
         raw = tomllib.load(f)
-    cap = dict(raw.get("capture", {}))
-    trig = TriggerParams(**_pick(TriggerParams, cap.pop("trigger", {})))
     return GameProfile(
         name=raw.get("name", path.stem),
         window_title=raw["window_title"],
         title=raw.get("title", raw["window_title"].strip()),
         language=raw.get("language", "Japanese"),
-        capture=CaptureConfig(**_pick(CaptureConfig, cap), trigger=trig),
+        capture=_capture(raw.get("capture", {})),
     )
+
+
+def _capture(raw: dict) -> CaptureConfig:
+    cap = dict(raw)
+    trig = TriggerParams(**_pick(TriggerParams, cap.pop("trigger", {})))
+    box = BoxParams(**_pick(BoxParams, cap.pop("box", {})))
+    return CaptureConfig(**_pick(CaptureConfig, cap), trigger=trig, box=box)
 
 
 def profile_from_dict(d: dict) -> GameProfile:
     """Inverse of dataclasses.asdict(GameProfile) (as stored in session.json)."""
-    cap = dict(d.get("capture", {}))
-    trig = TriggerParams(**_pick(TriggerParams, cap.pop("trigger", {})))
     return GameProfile(name=d["name"], window_title=d["window_title"], title=d.get("title", ""),
-                       language=d.get("language", "Japanese"),
-                       capture=CaptureConfig(**_pick(CaptureConfig, cap), trigger=trig))
+                       language=d.get("language", "Japanese"), capture=_capture(d.get("capture", {})))
 
 
 def find_profile(name_or_path: str, games_dir: Path | None = None) -> Path:

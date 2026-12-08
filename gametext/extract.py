@@ -126,12 +126,19 @@ def parse_message(message) -> dict:
 
 # --- errors ----------------------------------------------------------------------------------
 class AccountError(RuntimeError):
-    """The API rejected the account or key: every further request would fail the same way."""
+    """The API rejected the key or account (or it has no credit): every further request would fail too."""
 
 
 # Not the frame's fault: recorded, but they don't use up the frame's retries.
 TRANSIENT = (anthropic.APIConnectionError, anthropic.RateLimitError, anthropic.InternalServerError)
 ACCOUNT = (anthropic.AuthenticationError, anthropic.PermissionDeniedError)
+
+
+def _account_problem(exc: Exception) -> bool:
+    """An error every request would get: bad key, no permission, or no credit left (the API reports
+    the last as an ordinary 400, so it is recognised by its message)."""
+    return isinstance(exc, ACCOUNT) or (
+        isinstance(exc, anthropic.APIStatusError) and "credit balance" in str(exc).lower())
 
 
 def _frame_path(store: Store, file: str) -> Path | None:
@@ -145,7 +152,7 @@ def _frame_path(store: Store, file: str) -> Path | None:
 # --- direct (trial) ---------------------------------------------------------------------------
 def run_direct(client: anthropic.Anthropic, profile: GameProfile, store: Store, files: list[str],
                log=print) -> None:
-    """Send frames one by one. Stops (raising AccountError) on an authentication/permission error;
+    """Send frames one by one. Stops (raising AccountError) on a key, permission or credit error;
     if interrupted, the frame being sent goes back in the queue."""
     for file in files:
         path = _frame_path(store, file)
@@ -156,14 +163,14 @@ def run_direct(client: anthropic.Anthropic, profile: GameProfile, store: Store, 
         try:
             msg = client.messages.create(**request_params(profile, path))
             data = parse_message(msg)
-        except ACCOUNT as exc:
-            store.save_failure(file, f"{type(exc).__name__}: {exc}", count_attempt=False)
-            raise AccountError(f"{type(exc).__name__}: {exc}") from exc
         except TRANSIENT as exc:   # after the SDK's own retries
             store.save_failure(file, f"{type(exc).__name__}: {exc}", count_attempt=False)
             log(f"  {file}: API error, will retry next run ({type(exc).__name__})")
             continue
         except (anthropic.APIStatusError, ValueError, json.JSONDecodeError) as exc:
+            if _account_problem(exc):
+                store.save_failure(file, f"{type(exc).__name__}: {exc}", count_attempt=False)
+                raise AccountError(f"{type(exc).__name__}: {exc}") from exc
             store.save_failure(file, f"{type(exc).__name__}: {exc}")
             log(f"  {file}: FAILED {exc}")
             continue
@@ -212,8 +219,10 @@ def submit_batch(client: anthropic.Anthropic, profile: GameProfile, store: Store
                                                max_requests or MAX_BATCH_REQUESTS):
         try:
             batch = client.messages.batches.create(requests=requests)
-        except ACCOUNT as exc:
-            raise AccountError(f"{type(exc).__name__}: {exc}") from exc
+        except anthropic.APIStatusError as exc:
+            if _account_problem(exc):
+                raise AccountError(f"{type(exc).__name__}: {exc}") from exc
+            raise
         store.mark_submitted(chunk_files, batch.id)
         ids.append(batch.id)
         log(f"  batch {batch.id}: {len(chunk_files)} frames, {size / 1e6:.1f} MB")
@@ -224,6 +233,10 @@ def collect_batch(client: anthropic.Anthropic, store: Store, batch_id: str, log=
     """Store results of a finished batch. Returns False if it is still running."""
     try:
         batch = client.messages.batches.retrieve(batch_id)
+    except anthropic.NotFoundError:
+        n = store.drop_batch(batch_id)
+        log(f"  batch {batch_id}: no longer exists on the API (expired?); its {n} frames are queued again")
+        return True
     except ACCOUNT as exc:
         raise AccountError(f"{type(exc).__name__}: {exc}") from exc
     if batch.processing_status != "ended":
